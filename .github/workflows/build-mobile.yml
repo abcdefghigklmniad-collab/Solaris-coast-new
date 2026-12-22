@@ -13,14 +13,51 @@ env:
   LANG: en_US.UTF-8
   LC_ALL: en_US.UTF-8
   CAP_VERSION: "6"
+  IOS_DEPLOY_TARGET: "15.0"
 
 jobs:
-  build-android:
-    name: Build Android APK
+  build-web:
+    name: Build Web Bundle (dist)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install web dependencies
+        run: npm install --legacy-peer-deps --no-audit --no-fund
+
+      - name: Build production web bundle
+        run: |
+          npm run build
+          test -f dist/index.html
+          ls -lh dist/
+
+      - name: Upload dist bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: dist
+          retention-days: 1
+          if-no-files-found: error
+
+  build-android:
+    name: Build Android APK
+    needs: [build-web]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download dist bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: dist
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -41,16 +78,10 @@ jobs:
           if [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
             yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
-          ls -la "$SDK_DIR/platforms" || true
-
-      - name: Install web dependencies
-        run: npm install --legacy-peer-deps --no-audit --no-fund
-
-      - name: Build production web bundle
-        run: npm run build
 
       - name: Install Capacitor Android & generate native project
         run: |
+          test -f dist/index.html
           npm install --no-save --legacy-peer-deps --no-audit --no-fund \
             "@capacitor/core@${CAP_VERSION}" \
             "@capacitor/cli@${CAP_VERSION}" \
@@ -67,6 +98,7 @@ jobs:
           ./gradlew assembleDebug --no-daemon --stacktrace
           mkdir -p ../artifacts
           cp app/build/outputs/apk/debug/app-debug.apk ../artifacts/solaris-coast-v1.apk
+          ls -lh ../artifacts/solaris-coast-v1.apk
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
@@ -76,25 +108,38 @@ jobs:
           if-no-files-found: error
 
   build-ios:
-    name: Build iOS IPA
-    runs-on: macos-15
+    name: Build iOS IPA (macos-latest)
+    needs: [build-web]
+    runs-on: macos-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Download dist bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: dist
+
+      - name: Inspect macOS, Xcode & CocoaPods environment
+        run: |
+          uname -m
+          sw_vers
+          ls -d /Applications/Xcode*.app || true
+          xcode-select -p || true
+          xcodebuild -version
+          command -v pod || brew install cocoapods
+          pod --version
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - name: Install web dependencies
-        run: npm install --legacy-peer-deps --no-audit --no-fund
-
-      - name: Build production web bundle
-        run: npm run build
-
-      - name: Install Capacitor iOS & generate native project
+      - name: Generate Capacitor iOS project & sync web assets
         run: |
+          test -f dist/index.html
           npm install --no-save --legacy-peer-deps --no-audit --no-fund \
             "@capacitor/core@${CAP_VERSION}" \
             "@capacitor/cli@${CAP_VERSION}" \
@@ -103,29 +148,67 @@ jobs:
           npx cap add ios
           npx cap sync ios
 
-      - name: Ensure CocoaPods workspace exists
+      - name: Sync iOS 15.0 target & single Podfile post_install hook
         working-directory: ios/App
         run: |
-          if [ -f Podfile ] && [ ! -d App.xcworkspace ]; then
-            pod install --repo-update
-          fi
+          python3 - <<'PY'
+          import os, re
+
+          target = os.environ["IOS_DEPLOY_TARGET"]
+
+          # 1) Keep App target deployment target synced with Pods
+          pbx_path = "App.xcodeproj/project.pbxproj"
+          with open(pbx_path, "r", encoding="utf-8") as f:
+              pbx = f.read()
+          pbx = re.sub(r"IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+;", f"IPHONEOS_DEPLOYMENT_TARGET = {target};", pbx)
+          with open(pbx_path, "w", encoding="utf-8") as f:
+              f.write(pbx)
+
+          # 2) Patch Podfile with ONE unified post_install hook (avoid duplicate hook error!)
+          with open("Podfile", "r", encoding="utf-8") as f:
+              pod = f.read()
+          pod = re.sub(r"platform :ios, '[0-9.]+'", f"platform :ios, '{target}'", pod)
+          hook = f"""post_install do |installer|
+            assertDeploymentTarget(installer) if defined?(assertDeploymentTarget)
+            installer.pods_project.targets.each do |t|
+              t.build_configurations.each do |config|
+                config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '{target}'
+                config.build_settings['EXPANDED_CODE_SIGN_IDENTITY'] = ''
+                config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'
+                config.build_settings['CODE_SIGNING_REQUIRED'] = 'NO'
+              end
+            end
+          end
+          """
+          if re.search(r"post_install do \|installer\|[\s\S]*?\nend\b", pod):
+              pod = re.sub(r"post_install do \|installer\|[\s\S]*?\nend\b", hook.rstrip(), pod, count=1)
+          else:
+              pod = pod.rstrip() + "\n\n" + hook
+          with open("Podfile", "w", encoding="utf-8") as f:
+              f.write(pod)
+          print("=== Patched Podfile ===")
+          print(pod)
+          PY
+          pod install || pod install --repo-update
+          test -d App.xcworkspace
           ls -la
 
-      - name: Archive & package unsigned IPA (for AltStore / Sideloadly / TestFlight re-sign)
+      - name: Archive & package unsigned IPA
         working-directory: ios/App
         run: |
-          if [ -d App.xcworkspace ]; then
-            BUILD_TARGET=(-workspace App.xcworkspace)
-          else
-            BUILD_TARGET=(-project App.xcodeproj)
-          fi
+          set -euo pipefail
+          rm -rf build
+          mkdir -p build
           xcodebuild \
-            "${BUILD_TARGET[@]}" \
+            -workspace App.xcworkspace \
             -scheme App \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -archivePath "$PWD/build/SolarisCoast.xcarchive" \
+            -derivedDataPath "$PWD/build/DerivedData" \
+            IPHONEOS_DEPLOYMENT_TARGET="${IOS_DEPLOY_TARGET}" \
+            ONLY_ACTIVE_ARCH=NO \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -133,13 +216,148 @@ jobs:
             PROVISIONING_PROFILE_SPECIFIER="" \
             DEVELOPMENT_TEAM="" \
             archive
-          rm -rf build/Payload
+          APP_PATH="$PWD/build/SolarisCoast.xcarchive/Products/Applications/App.app"
+          test -f "$APP_PATH/Info.plist"
           mkdir -p build/Payload
-          cp -r build/SolarisCoast.xcarchive/Products/Applications/App.app build/Payload/
+          cp -a "$APP_PATH" build/Payload/
           cd build
-          zip -r -y ../../../solaris-coast-v1-unsigned.ipa Payload
-          mkdir -p ../../../artifacts
-          mv ../../../solaris-coast-v1-unsigned.ipa ../../../artifacts/solaris-coast-v1.ipa
+          zip -r -y -q ../../../solaris-coast-v1-unsigned.ipa Payload
+          cd ../../..
+          mkdir -p artifacts
+          mv solaris-coast-v1-unsigned.ipa artifacts/solaris-coast-v1.ipa
+          test -s artifacts/solaris-coast-v1.ipa
+          ls -lh artifacts/solaris-coast-v1.ipa
+          unzip -l artifacts/solaris-coast-v1.ipa | head -n 20
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: solaris-coast-ios-ipa
+          path: artifacts/solaris-coast-v1.ipa
+          if-no-files-found: error
+
+  build-ios-fallback:
+    name: Build iOS IPA (Fallback macos-15-intel)
+    needs: [build-web, build-ios]
+    if: always() && needs.build-web.result == 'success' && needs.build-ios.result != 'success'
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download dist bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: dist
+
+      - name: Inspect macOS, Xcode & CocoaPods environment
+        run: |
+          uname -m
+          sw_vers
+          ls -d /Applications/Xcode*.app || true
+          xcode-select -p || true
+          xcodebuild -version
+          command -v pod || brew install cocoapods
+          pod --version
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Generate Capacitor iOS project & sync web assets
+        run: |
+          test -f dist/index.html
+          npm install --no-save --legacy-peer-deps --no-audit --no-fund \
+            "@capacitor/core@${CAP_VERSION}" \
+            "@capacitor/cli@${CAP_VERSION}" \
+            "@capacitor/ios@${CAP_VERSION}"
+          rm -rf ios
+          npx cap add ios
+          npx cap sync ios
+
+      - name: Sync iOS 15.0 target & single Podfile post_install hook
+        working-directory: ios/App
+        run: |
+          python3 - <<'PY'
+          import os, re
+
+          target = os.environ["IOS_DEPLOY_TARGET"]
+
+          # 1) Keep App target deployment target synced with Pods
+          pbx_path = "App.xcodeproj/project.pbxproj"
+          with open(pbx_path, "r", encoding="utf-8") as f:
+              pbx = f.read()
+          pbx = re.sub(r"IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+;", f"IPHONEOS_DEPLOYMENT_TARGET = {target};", pbx)
+          with open(pbx_path, "w", encoding="utf-8") as f:
+              f.write(pbx)
+
+          # 2) Patch Podfile with ONE unified post_install hook (avoid duplicate hook error!)
+          with open("Podfile", "r", encoding="utf-8") as f:
+              pod = f.read()
+          pod = re.sub(r"platform :ios, '[0-9.]+'", f"platform :ios, '{target}'", pod)
+          hook = f"""post_install do |installer|
+            assertDeploymentTarget(installer) if defined?(assertDeploymentTarget)
+            installer.pods_project.targets.each do |t|
+              t.build_configurations.each do |config|
+                config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '{target}'
+                config.build_settings['EXPANDED_CODE_SIGN_IDENTITY'] = ''
+                config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'
+                config.build_settings['CODE_SIGNING_REQUIRED'] = 'NO'
+              end
+            end
+          end
+          """
+          if re.search(r"post_install do \|installer\|[\s\S]*?\nend\b", pod):
+              pod = re.sub(r"post_install do \|installer\|[\s\S]*?\nend\b", hook.rstrip(), pod, count=1)
+          else:
+              pod = pod.rstrip() + "\n\n" + hook
+          with open("Podfile", "w", encoding="utf-8") as f:
+              f.write(pod)
+          print("=== Patched Podfile ===")
+          print(pod)
+          PY
+          pod install || pod install --repo-update
+          test -d App.xcworkspace
+          ls -la
+
+      - name: Archive & package unsigned IPA
+        working-directory: ios/App
+        run: |
+          set -euo pipefail
+          rm -rf build
+          mkdir -p build
+          xcodebuild \
+            -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/build/SolarisCoast.xcarchive" \
+            -derivedDataPath "$PWD/build/DerivedData" \
+            IPHONEOS_DEPLOYMENT_TARGET="${IOS_DEPLOY_TARGET}" \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            DEVELOPMENT_TEAM="" \
+            archive
+          APP_PATH="$PWD/build/SolarisCoast.xcarchive/Products/Applications/App.app"
+          test -f "$APP_PATH/Info.plist"
+          mkdir -p build/Payload
+          cp -a "$APP_PATH" build/Payload/
+          cd build
+          zip -r -y -q ../../../solaris-coast-v1-unsigned.ipa Payload
+          cd ../../..
+          mkdir -p artifacts
+          mv solaris-coast-v1-unsigned.ipa artifacts/solaris-coast-v1.ipa
+          test -s artifacts/solaris-coast-v1.ipa
+          ls -lh artifacts/solaris-coast-v1.ipa
+          unzip -l artifacts/solaris-coast-v1.ipa | head -n 20
 
       - name: Upload iOS IPA artifact
         uses: actions/upload-artifact@v4
@@ -150,8 +368,8 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release v1
-    needs: [build-android, build-ios]
-    if: always() && (needs.build-android.result == 'success' || needs.build-ios.result == 'success')
+    needs: [build-android, build-ios, build-ios-fallback]
+    if: always() && (needs.build-android.result == 'success' || needs.build-ios.result == 'success' || needs.build-ios-fallback.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - name: Download Android APK
@@ -162,7 +380,7 @@ jobs:
           path: release-assets
 
       - name: Download iOS IPA
-        if: needs.build-ios.result == 'success'
+        if: needs.build-ios.result == 'success' || needs.build-ios-fallback.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: solaris-coast-ios-ipa

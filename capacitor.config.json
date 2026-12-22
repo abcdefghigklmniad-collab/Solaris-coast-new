@@ -3,6 +3,7 @@
   "appName": "Solaris Coast",
   "webDir": "dist",
   "ios": {
+    "minVersion": "15.0",
     "contentInset": "always",
     "allowsLinkPreview": false,
     "scrollEnabled": false,
