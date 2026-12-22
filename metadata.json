@@ -1,0 +1,6 @@
+{
+  "name": "Solaris Coast",
+  "description": "Original photorealistic coastal open-world game by Ray Games featuring Sam and Harper, dynamic ocean waves, Hole in the Wall island, vehicles, missions, weather, and mobile touch controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

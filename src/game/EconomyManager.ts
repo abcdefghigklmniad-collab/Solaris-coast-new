@@ -1,0 +1,161 @@
+import { OutfitConfig, VehicleCatalogItem } from './types';
+
+export const OUTFIT_CATALOG: OutfitConfig[] = [
+  {
+    id: 'sam_coastal',
+    name: 'Olive Linen Overshirt',
+    price: 0,
+    protagonist: 'sam',
+    topColor: 0x626b49,
+    bottomColor: 0x2f3b48,
+    shoeColor: 0xd9d2c5,
+    accentColor: 0xf1ece2,
+    hairStyle: 'textured',
+    accessory: 'watch',
+    description: 'Sun-washed olive overshirt layered over crisp white cotton.',
+  },
+  {
+    id: 'sam_harbor',
+    name: 'Harbor Suede Bomber',
+    price: 850,
+    protagonist: 'sam',
+    topColor: 0x7c503a,
+    bottomColor: 0x202730,
+    shoeColor: 0x3b2a22,
+    accentColor: 0xd8c3a5,
+    hairStyle: 'short',
+    accessory: 'sunglasses',
+    description: 'Sienna brushed suede bomber tailored for golden-hour drives.',
+  },
+  {
+    id: 'sam_solstice',
+    name: 'Solstice Midnight Suit',
+    price: 1900,
+    protagonist: 'sam',
+    topColor: 0x1a2634,
+    bottomColor: 0x151e29,
+    shoeColor: 0x1b1918,
+    accentColor: 0xc29e67,
+    hairStyle: 'textured',
+    accessory: 'sunglasses',
+    description: 'Unstructured coastal wool blazer with warm brass lapel pin.',
+  },
+  {
+    id: 'harper_marina',
+    name: 'Marina Utility Jacket',
+    price: 0,
+    protagonist: 'harper',
+    topColor: 0x384b61,
+    bottomColor: 0x2b2d34,
+    shoeColor: 0xc8beb0,
+    accentColor: 0xede6d9,
+    hairStyle: 'wavy',
+    accessory: 'none',
+    description: 'Tailored slate-navy coastal jacket over a soft cream knit.',
+  },
+  {
+    id: 'harper_sunset',
+    name: 'Amber Cove Blazer',
+    price: 920,
+    protagonist: 'harper',
+    topColor: 0xb0734e,
+    bottomColor: 0xddd4c6,
+    shoeColor: 0x5c3e2c,
+    accentColor: 0xf4eee4,
+    hairStyle: 'tied',
+    accessory: 'sunglasses',
+    description: 'Warm terracotta-sand blazer paired with relaxed linen trousers.',
+  },
+  {
+    id: 'harper_ridge',
+    name: 'Ridge Trail Field Set',
+    price: 1450,
+    protagonist: 'harper',
+    topColor: 0x4b5c52,
+    bottomColor: 0x3c342b,
+    shoeColor: 0x4a392d,
+    accentColor: 0xd9a857,
+    hairStyle: 'tied',
+    accessory: 'hat',
+    description: 'Built for Hole in the Wall dirt trails and coastal winds.',
+  },
+];
+
+export const VEHICLE_CATALOG: VehicleCatalogItem[] = [
+  {
+    id: 'coast_gt',
+    name: 'Solstice Coast GT',
+    kind: 'coupe',
+    price: 0,
+    color: 0x6f777f,
+    topSpeed: 42,
+    accel: 19,
+    handling: 2.8,
+    offroadGrip: 0.72,
+    description: 'Balanced grand tourer tuned for sweeping coastal highways.',
+  },
+  {
+    id: 'marina_suv',
+    name: 'Vespera Coastal SUV',
+    kind: 'suv',
+    price: 3800,
+    color: 0x2e4552,
+    topSpeed: 34,
+    accel: 15,
+    handling: 2.35,
+    offroadGrip: 0.94,
+    description: 'Heavy torque and plush suspension for cliffs and dirt trails.',
+  },
+  {
+    id: 'ridge_buggy',
+    name: 'Arch Dune Runner',
+    kind: 'buggy',
+    price: 2900,
+    color: 0xc27b3c,
+    topSpeed: 36,
+    accel: 22,
+    handling: 3.1,
+    offroadGrip: 1.0,
+    description: 'Open-frame off-road buggy built specifically for Hole in the Wall.',
+  },
+  {
+    id: 'harbor_pickup',
+    name: 'Bayshore 4x4 Pickup',
+    kind: 'pickup',
+    price: 3200,
+    color: 0x3a4d3f,
+    topSpeed: 32,
+    accel: 14,
+    handling: 2.2,
+    offroadGrip: 0.96,
+    description: 'Dependable workhorse with reinforced bumpers and high clearance.',
+  },
+  {
+    id: 'amber_sedan',
+    name: 'Palms GT Sedan',
+    kind: 'sedan',
+    price: 2600,
+    color: 0x8f3432,
+    topSpeed: 38,
+    accel: 17,
+    handling: 2.6,
+    offroadGrip: 0.78,
+    description: 'Four-door executive cruiser with crisp downtown cornering.',
+  },
+];
+
+export const STORE_ITEMS = [
+  { id: 'medkit', name: 'Coastal Medkit', price: 180, description: 'Restores player health to 100%.' },
+  { id: 'repair', name: 'Vehicle Repair Pack', price: 240, description: 'Restores your active vehicle hull and clears damage.' },
+  { id: 'espresso', name: 'Marina Double Espresso', price: 65, description: 'Refills stamina immediately.' },
+];
+
+export class EconomyManager {
+  public getOutfitById(id: string): OutfitConfig {
+    return OUTFIT_CATALOG.find((o) => o.id === id) ?? OUTFIT_CATALOG[0];
+  }
+
+  public getVehicleById(id: string): VehicleCatalogItem {
+    return VEHICLE_CATALOG.find((v) => v.id === id) ?? VEHICLE_CATALOG[0];
+  }
+}

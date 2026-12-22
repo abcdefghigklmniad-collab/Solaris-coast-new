@@ -1,0 +1,144 @@
+name: Build Solaris Coast Mobile (APK & IPA)
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install web dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build production web bundle
+        run: npm run build
+
+      - name: Install Capacitor Android & generate native project
+        run: |
+          npm install --no-save @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          rm -rf android
+          npx cap add android
+          npx cap copy android
+
+      - name: Build Android APK (Debug / sideloadable)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          mkdir -p ../artifacts
+          cp app/build/outputs/apk/debug/app-debug.apk ../artifacts/solaris-coast-v1.apk
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: solaris-coast-android-apk
+          path: artifacts/solaris-coast-v1.apk
+
+  build-ios:
+    name: Build iOS IPA
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install web dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build production web bundle
+        run: npm run build
+
+      - name: Install Capacitor iOS & generate native project
+        run: |
+          npm install --no-save @capacitor/core@6 @capacitor/cli@6 @capacitor/ios@6
+          rm -rf ios
+          npx cap add ios
+          npx cap copy ios
+
+      - name: Archive & package unsigned IPA (for AltStore / Sideloadly / TestFlight re-sign)
+        working-directory: ios/App
+        run: |
+          xcodebuild \
+            -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/build/SolarisCoast.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            archive
+          mkdir -p build/Payload
+          cp -r build/SolarisCoast.xcarchive/Products/Applications/App.app build/Payload/
+          cd build
+          zip -r ../../../solaris-coast-v1-unsigned.ipa Payload
+          mkdir -p ../../../artifacts
+          mv ../../../solaris-coast-v1-unsigned.ipa ../../../artifacts/solaris-coast-v1.ipa
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: solaris-coast-ios-ipa
+          path: artifacts/solaris-coast-v1.ipa
+
+  publish-release:
+    name: Publish GitHub Release v1
+    needs: [build-android, build-ios]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: solaris-coast-android-apk
+          path: release-assets
+
+      - name: Download iOS IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: solaris-coast-ios-ipa
+          path: release-assets
+
+      - name: Verify binaries exist
+        run: ls -lh release-assets/
+
+      - name: Create or update Release v1
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1
+          name: Solaris Coast v1
+          body: |
+            Automated mobile builds for **Solaris Coast** by Ray Games.
+            - `solaris-coast-v1.apk` — Sideloadable Android APK
+            - `solaris-coast-v1.ipa` — Unsigned iOS IPA (sign with Xcode / AltStore / Sideloadly or Apple Developer certificate for iPhone XR+)
+          files: |
+            release-assets/solaris-coast-v1.apk
+            release-assets/solaris-coast-v1.ipa

@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    background-color: #0b1118;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
+.font-display {
+  font-family: 'Barlow Condensed', 'Plus Jakarta Sans', system-ui, sans-serif;
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Safe area padding helpers for notched mobile devices (iPhone XR+) */
+.safe-top {
+  padding-top: max(12px, env(safe-area-inset-top));
+}
+.safe-bottom {
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+.safe-left {
+  padding-left: max(12px, env(safe-area-inset-left));
+}
+.safe-right {
+  padding-right: max(12px, env(safe-area-inset-right));
+}
+
+/* Scrollable modal interiors without rubber-band leak */
+.ui-scroll {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+.ui-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+.ui-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+}
+
+/* Keyframe for intro logo reveal only */
+@keyframes rayReveal {
+  0% { opacity: 0; transform: scale(0.94); }
+  25% { opacity: 1; transform: scale(1); }
+  80% { opacity: 1; transform: scale(1.015); }
+  100% { opacity: 0; transform: scale(1.03); }
+}
+.animate-ray-reveal {
+  animation: rayReveal 2.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-ray-reveal {
+    animation: none;
+    opacity: 1;
+  }
+}

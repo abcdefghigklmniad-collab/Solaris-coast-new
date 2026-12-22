@@ -1,0 +1,19 @@
+{
+  "appId": "com.raygames.solariscoast",
+  "appName": "Solaris Coast",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "ios": {
+    "contentInset": "always",
+    "allowsLinkPreview": false,
+    "scrollEnabled": false,
+    "preferredContentMode": "mobile",
+    "backgroundColor": "#0b1118"
+  },
+  "android": {
+    "backgroundColor": "#0b1118",
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  }
+}
