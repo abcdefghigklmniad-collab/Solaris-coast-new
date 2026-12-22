@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OutfitConfig, ProtagonistId } from './types';
 import { OUTFIT_CATALOG } from './EconomyManager';
+import { AssetLoader } from './AssetLoader';
 
 export interface ArticulatedHuman {
   root: THREE.Group;
@@ -219,13 +220,23 @@ export function buildArticulatedHuman(
   };
 }
 
+interface RiggedAvatar {
+  group: THREE.Group;
+  mixer: THREE.AnimationMixer;
+  actions: Partial<Record<'idle' | 'walk' | 'run', THREE.AnimationAction>>;
+  activeAction: 'idle' | 'walk' | 'run' | null;
+}
+
 export class CharacterManager {
   public activeProtagonist: ProtagonistId = 'sam';
   public readonly group = new THREE.Group();
   private models: Record<ProtagonistId, ArticulatedHuman>;
+  private glbAvatars: Partial<Record<ProtagonistId, RiggedAvatar>> = {};
+  private glbRoot = new THREE.Group();
   private animPhase = 0;
   private attackTimer = 0;
   public usingPhone = false;
+  private pendingOutfit: Partial<Record<ProtagonistId, OutfitConfig>> = {};
 
   constructor(contactShadowTex: THREE.CanvasTexture) {
     const samOutfit = OUTFIT_CATALOG.find((o) => o.id === 'sam_coastal')!;
@@ -236,13 +247,88 @@ export class CharacterManager {
     };
     this.group.add(this.models.sam.root);
     this.group.add(this.models.harper.root);
+    this.group.add(this.glbRoot);
     this.setProtagonist('sam');
+  }
+
+  public async hydrateGLBModels(loader: AssetLoader): Promise<void> {
+    const bundle = await loader.loadCharacters();
+
+    const setupAvatar = (
+      id: ProtagonistId,
+      model: THREE.Group | null,
+      clips: THREE.AnimationClip[],
+      targetHeight: number
+    ) => {
+      if (!model) return;
+      model.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(model);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      const sc = targetHeight / Math.max(size.y, 0.1);
+      model.scale.setScalar(sc);
+      model.updateMatrixWorld(true);
+      const box2 = new THREE.Box3().setFromObject(model);
+      model.position.y -= box2.min.y;
+
+      const wrapper = new THREE.Group();
+      wrapper.add(model);
+      wrapper.visible = this.activeProtagonist === id;
+      this.glbRoot.add(wrapper);
+
+      const mixer = new THREE.AnimationMixer(model);
+      const findClip = (name: string) =>
+        clips.find((c) => c.name.toLowerCase().includes(name));
+      const idleClip = findClip('idle');
+      const walkClip = findClip('walk');
+      const runClip = findClip('run');
+      const actions: RiggedAvatar['actions'] = {};
+      if (idleClip) actions.idle = mixer.clipAction(idleClip);
+      if (walkClip) actions.walk = mixer.clipAction(walkClip);
+      if (runClip) actions.run = mixer.clipAction(runClip);
+      if (actions.idle) {
+        actions.idle.play();
+      }
+      this.glbAvatars[id] = { group: wrapper, mixer, actions, activeAction: actions.idle ? 'idle' : null };
+      this.models[id].root.visible = false;
+      if (this.pendingOutfit[id]) this.applyOutfitToGLB(id, this.pendingOutfit[id]!);
+    };
+
+    setupAvatar('sam', bundle.samModel, bundle.rpmClips, 1.82);
+    setupAvatar('harper', bundle.harperModel, bundle.mixamoClips, 1.72);
+    this.setProtagonist(this.activeProtagonist);
   }
 
   public setProtagonist(id: ProtagonistId): void {
     this.activeProtagonist = id;
-    this.models.sam.root.visible = id === 'sam';
-    this.models.harper.root.visible = id === 'harper';
+    const hasGLB = Boolean(this.glbAvatars[id]);
+    this.models.sam.root.visible = id === 'sam' && !this.glbAvatars.sam;
+    this.models.harper.root.visible = id === 'harper' && !this.glbAvatars.harper;
+    if (this.glbAvatars.sam) this.glbAvatars.sam.group.visible = id === 'sam';
+    if (this.glbAvatars.harper) this.glbAvatars.harper.group.visible = id === 'harper';
+    if (hasGLB) {
+      this.models[id].root.visible = false;
+    }
+  }
+
+  private applyOutfitToGLB(protagonist: ProtagonistId, outfit: OutfitConfig): void {
+    const av = this.glbAvatars[protagonist];
+    if (!av) return;
+    const applyTint = (mat: THREE.MeshStandardMaterial, hex: number) => {
+      if (mat.map) {
+        // Softly blend over embedded albedo maps so fabric detail stays readable
+        mat.color.setHex(0xffffff).lerp(new THREE.Color(hex), 0.42);
+      } else {
+        mat.color.setHex(hex);
+      }
+    };
+    av.group.traverse((o) => {
+      if (!(o instanceof THREE.Mesh) || !(o.material instanceof THREE.MeshStandardMaterial)) return;
+      const n = o.name.toLowerCase();
+      if (n.includes('outfit_top')) applyTint(o.material, outfit.topColor);
+      else if (n.includes('outfit_bottom')) applyTint(o.material, outfit.bottomColor);
+      else if (n.includes('outfit_footwear')) applyTint(o.material, outfit.shoeColor);
+    });
   }
 
   public applyOutfit(protagonist: ProtagonistId, outfit: OutfitConfig): void {
@@ -253,6 +339,8 @@ export class CharacterManager {
     m.mats.accent.color.setHex(outfit.accentColor);
     m.sunglassesMesh.visible = outfit.accessory === 'sunglasses';
     m.hatMesh.visible = outfit.accessory === 'hat';
+    this.pendingOutfit[protagonist] = outfit;
+    this.applyOutfitToGLB(protagonist, outfit);
   }
 
   public triggerAttack(): void {
@@ -266,11 +354,29 @@ export class CharacterManager {
     inVehicle: boolean,
     time: number
   ): void {
-    const m = this.models[this.activeProtagonist];
     this.group.visible = !inVehicle;
     if (inVehicle) return;
 
     this.attackTimer = Math.max(0, this.attackTimer - dt);
+
+    const av = this.glbAvatars[this.activeProtagonist];
+    if (av) {
+      const targetState: 'idle' | 'walk' | 'run' =
+        horizontalSpeed > 6.5 ? 'run' : horizontalSpeed > 0.35 ? 'walk' : 'idle';
+      if (av.activeAction !== targetState) {
+        const next = av.actions[targetState] ?? av.actions.idle;
+        const prev = av.activeAction ? av.actions[av.activeAction] : null;
+        if (next) {
+          next.reset().fadeIn(0.2).play();
+          if (prev && prev !== next) prev.fadeOut(0.2);
+          av.activeAction = targetState;
+        }
+      }
+      av.mixer.update(dt);
+      return;
+    }
+
+    const m = this.models[this.activeProtagonist];
     m.phoneProp.visible = this.usingPhone;
 
     const moving = horizontalSpeed > 0.35;

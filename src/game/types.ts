@@ -6,7 +6,7 @@ export type QualityPreset = 'high' | 'balanced' | 'performance';
 
 export type WeatherType = 'clear' | 'cloudy' | 'rain' | 'heavy_rain';
 
-export type VehicleKind = 'coupe' | 'suv' | 'pickup' | 'sedan' | 'buggy' | 'police';
+export type VehicleKind = 'coupe' | 'suv' | 'pickup' | 'sedan' | 'buggy' | 'police' | 'civic' | 'van' | 'muscle';
 
 export type DistrictId =
   | 'marina'

@@ -2,7 +2,6 @@
   "appId": "com.raygames.solariscoast",
   "appName": "Solaris Coast",
   "webDir": "dist",
-  "bundledWebRuntime": false,
   "ios": {
     "contentInset": "always",
     "allowsLinkPreview": false,

@@ -3,12 +3,15 @@ import { VehicleCatalogItem, VehicleKind } from './types';
 import { VEHICLE_CATALOG } from './EconomyManager';
 import { VehiclePhysicsState } from './VehiclePhysics';
 import { groundHeightAt } from './WorldData';
+import { AssetLoader } from './AssetLoader';
 
 export interface VehicleEntity {
   id: string;
   name: string;
   mesh: THREE.Group;
   bodyTilt: THREE.Group;
+  glbSlot: THREE.Group;
+  proceduralParts: THREE.Group;
   wheels: THREE.Mesh[];
   leftDoorPivot: THREE.Group;
   rightDoorPivot: THREE.Group;
@@ -24,6 +27,7 @@ export interface VehicleEntity {
   hoodOpen: boolean;
   isPolice: boolean;
   isTraffic: boolean;
+  usingGLB: boolean;
 }
 
 function buildVehicleMesh(
@@ -33,6 +37,8 @@ function buildVehicleMesh(
 ): {
   mesh: THREE.Group;
   bodyTilt: THREE.Group;
+  glbSlot: THREE.Group;
+  proceduralParts: THREE.Group;
   wheels: THREE.Mesh[];
   leftDoorPivot: THREE.Group;
   rightDoorPivot: THREE.Group;
@@ -45,6 +51,10 @@ function buildVehicleMesh(
 } {
   const mesh = new THREE.Group();
   const bodyTilt = new THREE.Group();
+  const glbSlot = new THREE.Group();
+  const proceduralParts = new THREE.Group();
+  bodyTilt.add(glbSlot);
+  bodyTilt.add(proceduralParts);
   mesh.add(bodyTilt);
 
   const dims =
@@ -56,7 +66,7 @@ function buildVehicleMesh(
 
   // Soft contact shadow under chassis
   const shadowPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(dims.w + 1.1, dims.l + 1.1),
+    new THREE.PlaneGeometry(dims.w + 1.25, dims.l + 1.25),
     new THREE.MeshBasicMaterial({ map: contactShadowTex, transparent: true, opacity: 0.58, depthWrite: false })
   );
   shadowPlane.rotation.x = -Math.PI / 2;
@@ -101,12 +111,12 @@ function buildVehicleMesh(
   chassis.position.y = chassisY;
   chassis.castShadow = true;
   chassis.receiveShadow = true;
-  bodyTilt.add(chassis);
+  proceduralParts.add(chassis);
 
   // Dark splitter / lower skirt trim
   const skirt = new THREE.Mesh(new THREE.BoxGeometry(dims.w + 0.06, 0.18, dims.l + 0.08), trimMat);
   skirt.position.y = dims.wheelR + 0.06;
-  bodyTilt.add(skirt);
+  proceduralParts.add(skirt);
 
   // Hood pivot (front hinged)
   const hoodPivot = new THREE.Group();
@@ -115,14 +125,14 @@ function buildVehicleMesh(
   hood.position.set(0, 0.04, dims.l * 0.16);
   hood.castShadow = true;
   hoodPivot.add(hood);
-  bodyTilt.add(hoodPivot);
+  proceduralParts.add(hoodPivot);
 
   // Cabin glass & roof
   const cabZ = kind === 'pickup' ? 0.35 : -0.2;
   const cab = new THREE.Mesh(new THREE.BoxGeometry(dims.w * 0.84, dims.cabH, dims.cabL), glassMat);
   cab.position.set(0, chassisY + dims.h * 0.5 + dims.cabH * 0.48, cabZ);
   cab.castShadow = true;
-  bodyTilt.add(cab);
+  proceduralParts.add(cab);
 
   const roof = new THREE.Mesh(
     new THREE.BoxGeometry(dims.w * 0.82, 0.1, dims.cabL * 0.82),
@@ -130,16 +140,16 @@ function buildVehicleMesh(
   );
   roof.position.set(0, chassisY + dims.h * 0.5 + dims.cabH, cabZ - 0.06);
   roof.castShadow = true;
-  bodyTilt.add(roof);
+  proceduralParts.add(roof);
 
-  // Interior seats + dashboard + steering wheel
+  // Interior seats + dashboard
   const dash = new THREE.Mesh(new THREE.BoxGeometry(dims.w * 0.72, 0.25, 0.38), interiorMat);
   dash.position.set(0, chassisY + dims.h * 0.52, cabZ + dims.cabL * 0.32);
-  bodyTilt.add(dash);
+  proceduralParts.add(dash);
   for (const sx of [-0.36, 0.36]) {
     const seat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.45, 0.42), interiorMat);
     seat.position.set(sx, chassisY + dims.h * 0.55, cabZ - 0.12);
-    bodyTilt.add(seat);
+    proceduralParts.add(seat);
   }
 
   // Hingeable left/right doors
@@ -149,7 +159,6 @@ function buildVehicleMesh(
     const panel = new THREE.Mesh(new THREE.BoxGeometry(0.08, dims.h * 0.86, 1.12), paintMat);
     panel.position.set(0, 0, -0.56);
     p.add(panel);
-    // Side mirror accent
     const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.14), trimMat);
     mirror.position.set(side * 0.11, dims.h * 0.38, -0.18);
     p.add(mirror);
@@ -157,16 +166,16 @@ function buildVehicleMesh(
   };
   const leftDoorPivot = makeDoor(-1);
   const rightDoorPivot = makeDoor(1);
-  bodyTilt.add(leftDoorPivot);
-  bodyTilt.add(rightDoorPivot);
+  proceduralParts.add(leftDoorPivot);
+  proceduralParts.add(rightDoorPivot);
 
-  // Headlights & Brake lights
+  // Headlights & Brake lights (mounted on bodyTilt so they remain visible as emissive markers)
   for (const side of [-1, 1]) {
-    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.14, 0.1), headlightMat);
-    hl.position.set(side * (dims.w * 0.34), chassisY + 0.08, dims.l * 0.5);
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.11, 0.1), headlightMat);
+    hl.position.set(side * (dims.w * 0.34), chassisY + 0.06, dims.l * 0.49);
     bodyTilt.add(hl);
-    const bl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.1), brakeLightMat);
-    bl.position.set(side * (dims.w * 0.34), chassisY + 0.1, -dims.l * 0.5);
+    const bl = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.11, 0.1), brakeLightMat);
+    bl.position.set(side * (dims.w * 0.34), chassisY + 0.08, -dims.l * 0.49);
     bodyTilt.add(bl);
   }
 
@@ -176,10 +185,10 @@ function buildVehicleMesh(
     const ex = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.07, 0.24, 8), exhaustMat);
     ex.rotation.x = Math.PI / 2;
     ex.position.set(side * (dims.w * 0.28), dims.wheelR + 0.04, -dims.l * 0.5 - 0.06);
-    bodyTilt.add(ex);
+    proceduralParts.add(ex);
   }
 
-  // Police lightbar
+  // Police lightbar glow
   let policeRedMat: THREE.MeshStandardMaterial | undefined;
   let policeBlueMat: THREE.MeshStandardMaterial | undefined;
   if (kind === 'police') {
@@ -196,7 +205,7 @@ function buildVehicleMesh(
     bodyTilt.add(blue);
   }
 
-  // Wheels (Tire + Alloy Rim)
+  // Procedural Wheels (hidden once GLB loads because GLBs have sculpted wheels & brake calipers)
   const wheels: THREE.Mesh[] = [];
   const wheelZFront = dims.l * 0.33;
   const wheelZRear = -dims.l * 0.33;
@@ -217,13 +226,15 @@ function buildVehicleMesh(
     w.castShadow = true;
     const rim = new THREE.Mesh(rimGeo, rimMat);
     w.add(rim);
-    mesh.add(w);
+    proceduralParts.add(w);
     wheels.push(w);
   }
 
   return {
     mesh,
     bodyTilt,
+    glbSlot,
+    proceduralParts,
     wheels,
     leftDoorPivot,
     rightDoorPivot,
@@ -240,26 +251,74 @@ export class VehicleManager {
   public readonly group = new THREE.Group();
   public vehicles: VehicleEntity[] = [];
   private contactShadowTex: THREE.CanvasTexture;
+  private loader: AssetLoader | null = null;
 
   constructor(contactShadowTex: THREE.CanvasTexture) {
     this.contactShadowTex = contactShadowTex;
     this.spawnInitialFleet();
   }
 
+  public async hydrateGLBModels(loader: AssetLoader): Promise<void> {
+    this.loader = loader;
+    const kinds: VehicleKind[] = ['coupe', 'suv', 'buggy', 'pickup', 'sedan', 'police', 'civic', 'van', 'muscle'];
+    await Promise.all(
+      kinds.map(async (kind) => {
+        const tpl = await loader.loadVehicle(kind);
+        if (!tpl) return;
+        for (const v of this.vehicles) {
+          if (v.physics.kind === kind && !v.usingGLB) {
+            this.attachGLB(v, tpl.clone(true));
+          }
+        }
+      })
+    );
+  }
+
+  private attachGLB(v: VehicleEntity, model: THREE.Group): void {
+    v.glbSlot.clear();
+    v.glbSlot.add(model);
+    v.proceduralParts.visible = false;
+    v.usingGLB = true;
+  }
+
   private spawnInitialFleet(): void {
-    // Player starting Solstice Coast GT on the scenic Marina Promenade
+    // Player starting Aston Martin DB11 (Solstice Coast GT) on the scenic Marina Promenade
     this.spawnFromCatalog(VEHICLE_CATALOG[0], -12, 92, 1.48);
-    // Additional parked/explorable vehicles around the city & Hole in the Wall
-    this.spawnFromCatalog(VEHICLE_CATALOG[1], 62, 54, -0.6); // SUV near Solstice Motors
-    this.spawnFromCatalog(VEHICLE_CATALOG[2], -12, 290, 0.2); // Off-road Buggy at Hole in the Wall!
-    this.spawnFromCatalog(VEHICLE_CATALOG[3], 172, 10, 1.55); // Pickup near Harbor Docks
-    this.spawnFromCatalog(VEHICLE_CATALOG[4], -115, -24, 0.1); // Sedan downtown
+    // BMW X7 SUV near Solstice Motors
+    this.spawnFromCatalog(VEHICLE_CATALOG[1], 62, 54, -0.6);
+    // Jeep Wrangler off-road rig at Hole in the Wall!
+    this.spawnFromCatalog(VEHICLE_CATALOG[2], -12, 290, 0.2);
+    // Toyota Hilux pickup near Harbor Docks
+    this.spawnFromCatalog(VEHICLE_CATALOG[3], 172, 10, 1.55);
+    // Audi A3 sedan downtown
+    this.spawnFromCatalog(VEHICLE_CATALOG[4], -115, -24, 0.1);
+    // 1991 Honda Civic EG6 along Marina West & Commercial strip
+    const civic = VEHICLE_CATALOG.find((v) => v.kind === 'civic');
+    if (civic) {
+      this.spawnFromCatalog(civic, -64, 78, 1.57, 0xd9483b, 'marina_civic');
+      this.spawnFromCatalog(civic, 28, -42, 0.04, 0xe5e0d4, 'dt_civic');
+    }
+    // Citroën H Van near Marina Pier & Industrial Harbor
+    const van = VEHICLE_CATALOG.find((v) => v.kind === 'van');
+    if (van) {
+      this.spawnFromCatalog(van, -48, 104, 0.22, 0x626f7a, 'pier_van');
+      this.spawnFromCatalog(van, 152, -40, 1.55, 0x73695e, 'harbor_van_1');
+    }
+    // Ford Mustang Shelby GT500 at Marina Boulevard & Downtown plaza
+    const muscle = VEHICLE_CATALOG.find((v) => v.kind === 'muscle');
+    if (muscle) {
+      this.spawnFromCatalog(muscle, 24, 86, -1.52, 0x1b334f, 'marina_gt500');
+      this.spawnFromCatalog(muscle, -148, -96, 1.57, 0x8f2d2a, 'dt_gt500');
+    }
+
     this.spawnFromCatalog(VEHICLE_CATALOG[0], -190, -18, 1.57, 0x2c4b6e, 'sapphire_coupe');
     this.spawnFromCatalog(VEHICLE_CATALOG[2], -25, -238, 1.57, 0xc24936, 'ridge_runner_2');
+    this.spawnFromCatalog(VEHICLE_CATALOG[3], -70, 326, -0.45, 0x5c6854, 'island_hilux');
 
-    // Two patrolling Police Interceptors
+    // Three patrolling Dodge Charger Police Interceptors
     this.spawnPolice(-40, -10, 1.57, 'police_1');
     this.spawnPolice(108, -95, -0.2, 'police_2');
+    this.spawnPolice(12, 118, -1.52, 'police_3');
   }
 
   public spawnFromCatalog(
@@ -304,7 +363,12 @@ export class VehicleManager {
       hoodOpen: false,
       isPolice: false,
       isTraffic: false,
+      usingGLB: false,
     };
+    const cached = this.loader?.vehicleTemplates.get(item.kind);
+    if (cached) {
+      this.attachGLB(entity, cached.clone(true));
+    }
     this.vehicles.push(entity);
     return entity;
   }
@@ -343,7 +407,12 @@ export class VehicleManager {
       hoodOpen: false,
       isPolice: true,
       isTraffic: false,
+      usingGLB: false,
     };
+    const cached = this.loader?.vehicleTemplates.get('police');
+    if (cached) {
+      this.attachGLB(entity, cached.clone(true));
+    }
     this.vehicles.push(entity);
     return entity;
   }

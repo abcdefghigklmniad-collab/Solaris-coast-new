@@ -17,6 +17,7 @@ import {
   getTerrainHeightAt,
 } from './WorldData';
 import { ProceduralTextureSet } from './ProceduralTextures';
+import { AssetLoader, BuildingKey, LoadedTreeGeometry, PropKey } from './AssetLoader';
 
 interface ChunkData {
   key: string;
@@ -26,6 +27,11 @@ interface ChunkData {
   detailGroup: THREE.Group;
   impostorGroup: THREE.Group;
   loaded: boolean;
+  palmVariant: 'fan_palm' | 'canary_palm';
+  palmTrunkInst?: THREE.InstancedMesh;
+  palmCrownInst?: THREE.InstancedMesh;
+  cypressTrunkInst?: THREE.InstancedMesh;
+  cypressCrownInst?: THREE.InstancedMesh;
 }
 
 function seededRand(seed: number): () => number {
@@ -54,6 +60,14 @@ export class WorldStreamingManager {
   private terrainMat: THREE.MeshStandardMaterial;
   private impostorMat: THREE.MeshStandardMaterial;
   private woodMat: THREE.MeshStandardMaterial;
+  private palmTrunkMat: THREE.MeshStandardMaterial;
+  private palmLeafMat: THREE.MeshStandardMaterial;
+  private cypressTrunkMat: THREE.MeshStandardMaterial;
+  private cypressLeafMat: THREE.MeshStandardMaterial;
+  private treeTemplates: Map<'fan_palm' | 'canary_palm' | 'cypress', LoadedTreeGeometry> | null = null;
+  private realPropsGroup = new THREE.Group();
+  private realBuildingsGroup = new THREE.Group();
+  private loadedRealTextures: THREE.Texture[] = [];
   private shopMarkers: Array<{ id: string; ring: THREE.Mesh }> = [];
   public loadedChunkCount = 0;
   public totalChunkCount = 0;
@@ -145,6 +159,32 @@ export class WorldStreamingManager {
       metalness: 0.25,
     });
 
+    this.palmTrunkMat = new THREE.MeshStandardMaterial({
+      color: 0x6a523e,
+      roughness: 0.94,
+      metalness: 0.02,
+    });
+
+    this.palmLeafMat = new THREE.MeshStandardMaterial({
+      color: 0x4b7438,
+      roughness: 0.78,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    });
+
+    this.cypressTrunkMat = new THREE.MeshStandardMaterial({
+      color: 0x564132,
+      roughness: 0.95,
+      metalness: 0.02,
+    });
+
+    this.cypressLeafMat = new THREE.MeshStandardMaterial({
+      color: 0x3b5831,
+      roughness: 0.82,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    });
+
     this.buildTerrain();
     this.buildRoadNetwork();
     this.buildSolarisArchBridge();
@@ -152,6 +192,8 @@ export class WorldStreamingManager {
     this.buildMarinaPier();
     this.buildShops();
     this.buildChunksIndex();
+    this.worldGroup.add(this.realBuildingsGroup);
+    this.worldGroup.add(this.realPropsGroup);
   }
 
   private buildTerrain(): void {
@@ -524,7 +566,18 @@ export class WorldStreamingManager {
         group.add(detailGroup);
         group.add(impostorGroup);
         this.worldGroup.add(group);
-        this.chunks.set(key, { key, cx, cz, group, detailGroup, impostorGroup, loaded: false });
+        const palmVariant: 'fan_palm' | 'canary_palm' =
+          Math.abs(cx * 3 + cz * 7) % 2 === 0 ? 'fan_palm' : 'canary_palm';
+        this.chunks.set(key, {
+          key,
+          cx,
+          cz,
+          group,
+          detailGroup,
+          impostorGroup,
+          loaded: false,
+          palmVariant,
+        });
       }
     }
     this.totalChunkCount = this.chunks.size;
@@ -687,56 +740,83 @@ export class WorldStreamingManager {
       }
     }
 
-    // Instanced Coastal Palms
+    // Instanced Coastal Palms (uses real GLB fan_palm / canary_palm once hydrated)
     if (palms.length > 0) {
-      const trunkGeo = new THREE.CylinderGeometry(0.18, 0.34, 8.8, 7);
-      trunkGeo.translate(0, 4.4, 0);
-      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x705b46, roughness: 0.94 });
-      const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, palms.length);
+      const palmTpl = this.treeTemplates?.get(chunk.palmVariant) ?? this.treeTemplates?.get('canary_palm');
+      const trunkGeo = palmTpl
+        ? palmTpl.trunkGeo
+        : (() => {
+            const g = new THREE.CylinderGeometry(0.18, 0.34, 8.8, 7);
+            g.translate(0, 4.4, 0);
+            return g;
+          })();
+      const crownGeo = palmTpl
+        ? palmTpl.leafGeo
+        : (() => {
+            const g = new THREE.ConeGeometry(3.1, 2.3, 7);
+            g.translate(0, 9.1, 0);
+            return g;
+          })();
+      const trunkInst = new THREE.InstancedMesh(trunkGeo, this.palmTrunkMat, palms.length);
       trunkInst.castShadow = true;
+      trunkInst.receiveShadow = true;
 
-      const crownGeo = new THREE.ConeGeometry(3.1, 2.3, 7);
-      crownGeo.translate(0, 9.1, 0);
-      const crownMat = new THREE.MeshStandardMaterial({ color: 0x456b38, roughness: 0.82 });
-      const crownInst = new THREE.InstancedMesh(crownGeo, crownMat, palms.length);
+      const crownInst = new THREE.InstancedMesh(crownGeo, this.palmLeafMat, palms.length);
       crownInst.castShadow = true;
+      crownInst.receiveShadow = true;
 
       const tint = new THREE.Color();
       for (let i = 0; i < palms.length; i++) {
         trunkInst.setMatrixAt(i, palms[i]);
         crownInst.setMatrixAt(i, palms[i]);
-        tint.setHSL(0.27 + (rnd() - 0.5) * 0.04, 0.32, 0.32 + rnd() * 0.1);
+        tint.setHSL(0.26 + (rnd() - 0.5) * 0.05, 0.32, 0.86 + rnd() * 0.24);
         crownInst.setColorAt(i, tint);
       }
       trunkInst.computeBoundingSphere();
       crownInst.computeBoundingSphere();
+      chunk.palmTrunkInst = trunkInst;
+      chunk.palmCrownInst = crownInst;
       chunk.detailGroup.add(trunkInst);
       chunk.detailGroup.add(crownInst);
     }
 
-    // Instanced Coastal Cypress / Ridge Trees
+    // Instanced Coastal Cypress / Ridge Trees (uses real GLB cypress once hydrated)
     if (foliage.length > 0) {
-      const trunkGeo = new THREE.CylinderGeometry(0.22, 0.38, 4.4, 6);
-      trunkGeo.translate(0, 2.2, 0);
-      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4738, roughness: 0.95 });
-      const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, foliage.length);
+      const cypTpl = this.treeTemplates?.get('cypress');
+      const trunkGeo = cypTpl
+        ? cypTpl.trunkGeo
+        : (() => {
+            const g = new THREE.CylinderGeometry(0.22, 0.38, 4.4, 6);
+            g.translate(0, 2.2, 0);
+            return g;
+          })();
+      const canopyGeo = cypTpl
+        ? cypTpl.leafGeo
+        : (() => {
+            const g = new THREE.DodecahedronGeometry(2.6, 1);
+            g.scale(1.18, 0.65, 1.18);
+            g.translate(0, 5.1, 0);
+            return g;
+          })();
+      const trunkInst = new THREE.InstancedMesh(trunkGeo, this.cypressTrunkMat, foliage.length);
+      trunkInst.castShadow = true;
+      trunkInst.receiveShadow = true;
 
-      const canopyGeo = new THREE.DodecahedronGeometry(2.6, 1);
-      canopyGeo.scale(1.18, 0.65, 1.18);
-      canopyGeo.translate(0, 5.1, 0);
-      const canopyMat = new THREE.MeshStandardMaterial({ color: 0x3f5934, roughness: 0.88 });
-      const canopyInst = new THREE.InstancedMesh(canopyGeo, canopyMat, foliage.length);
+      const canopyInst = new THREE.InstancedMesh(canopyGeo, this.cypressLeafMat, foliage.length);
       canopyInst.castShadow = true;
+      canopyInst.receiveShadow = true;
 
       const tint = new THREE.Color();
       for (let i = 0; i < foliage.length; i++) {
         trunkInst.setMatrixAt(i, foliage[i]);
         canopyInst.setMatrixAt(i, foliage[i]);
-        tint.setHSL(0.25 + (rnd() - 0.5) * 0.06, 0.28, 0.28 + rnd() * 0.1);
+        tint.setHSL(0.24 + (rnd() - 0.5) * 0.05, 0.28, 0.82 + rnd() * 0.26);
         canopyInst.setColorAt(i, tint);
       }
       trunkInst.computeBoundingSphere();
       canopyInst.computeBoundingSphere();
+      chunk.cypressTrunkInst = trunkInst;
+      chunk.cypressCrownInst = canopyInst;
       chunk.detailGroup.add(trunkInst);
       chunk.detailGroup.add(canopyInst);
     }
@@ -830,13 +910,257 @@ export class WorldStreamingManager {
     }
   }
 
-  public dispose(): void {
-    this.disposed = true;
-    this.worldGroup.traverse((obj) => {
-      if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
-        obj.geometry.dispose();
+  public async hydrateGLBTrees(loader: AssetLoader): Promise<void> {
+    const map = await loader.loadTrees();
+    if (this.disposed || map.size === 0) return;
+    this.treeTemplates = map;
+
+    const cypTpl = map.get('cypress');
+    for (const chunk of this.chunks.values()) {
+      if (!chunk.loaded) continue;
+      const palmTpl = map.get(chunk.palmVariant) ?? map.get('canary_palm');
+      if (palmTpl && chunk.palmTrunkInst && chunk.palmCrownInst) {
+        chunk.palmTrunkInst.geometry.dispose();
+        chunk.palmCrownInst.geometry.dispose();
+        chunk.palmTrunkInst.geometry = palmTpl.trunkGeo;
+        chunk.palmCrownInst.geometry = palmTpl.leafGeo;
+        chunk.palmTrunkInst.computeBoundingSphere();
+        chunk.palmCrownInst.computeBoundingSphere();
+      }
+      if (cypTpl && chunk.cypressTrunkInst && chunk.cypressCrownInst) {
+        chunk.cypressTrunkInst.geometry.dispose();
+        chunk.cypressCrownInst.geometry.dispose();
+        chunk.cypressTrunkInst.geometry = cypTpl.trunkGeo;
+        chunk.cypressCrownInst.geometry = cypTpl.leafGeo;
+        chunk.cypressTrunkInst.computeBoundingSphere();
+        chunk.cypressCrownInst.computeBoundingSphere();
+      }
+    }
+  }
+
+  public async hydrateRealPBRAndAssets(loader: AssetLoader, renderer: THREE.WebGLRenderer): Promise<void> {
+    const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+
+    // 1) Upgrade materials with real Poly Haven CC0 1K photographic PBR maps
+    const pbrTasks: Array<Promise<void>> = [
+      loader.loadPBRSet('asphalt', aniso, 1, 4).then((set) => {
+        if (!set || this.disposed) return;
+        this.loadedRealTextures.push(set.diff, set.nor, set.rough);
+        // Keep double-yellow/white painted lanes from asphaltMap while upgrading micro-detail & wet sheen
+        this.asphaltMat.normalMap = set.nor;
+        this.asphaltMat.normalScale.set(1.35, 1.35);
+        this.asphaltMat.roughnessMap = set.rough;
+        this.asphaltMat.needsUpdate = true;
+      }),
+      loader.loadPBRSet('concrete', aniso, 2, 2).then((set) => {
+        if (!set || this.disposed) return;
+        this.loadedRealTextures.push(set.diff, set.nor, set.rough);
+        this.concreteMat.map = set.diff;
+        this.concreteMat.normalMap = set.nor;
+        this.concreteMat.roughnessMap = set.rough;
+        this.concreteMat.roughness = 0.92;
+        this.concreteMat.needsUpdate = true;
+      }),
+      loader.loadPBRSet('rock', aniso, 3, 2).then((set) => {
+        if (!set || this.disposed) return;
+        this.loadedRealTextures.push(set.diff, set.nor, set.rough);
+        this.rockMat.map = set.diff;
+        this.rockMat.normalMap = set.nor;
+        this.rockMat.normalScale.set(1.4, 1.4);
+        this.rockMat.roughnessMap = set.rough;
+        this.rockMat.needsUpdate = true;
+      }),
+      loader.loadPBRSet('wood', aniso, 2, 4).then((set) => {
+        if (!set || this.disposed) return;
+        this.loadedRealTextures.push(set.diff, set.nor, set.rough);
+        this.woodMat.map = set.diff;
+        this.woodMat.normalMap = set.nor;
+        this.woodMat.roughnessMap = set.rough;
+        this.woodMat.needsUpdate = true;
+      }),
+      loader.loadPBRSet('grass', aniso, 20, 20).then((set) => {
+        if (!set || this.disposed) return;
+        this.loadedRealTextures.push(set.diff, set.nor, set.rough);
+        this.terrainMat.map = set.diff;
+        this.terrainMat.normalMap = set.nor;
+        this.terrainMat.normalScale.set(0.95, 0.95);
+        this.terrainMat.roughnessMap = set.rough;
+        this.terrainMat.needsUpdate = true;
+      }),
+      loader.loadPBRSet('brick', aniso, 2, 2).then((set) => {
+        if (!set || this.disposed) return;
+        this.loadedRealTextures.push(set.diff, set.nor, set.rough);
+        this.brickMat.normalMap = set.nor;
+        this.brickMat.normalScale.set(0.9, 0.9);
+        this.brickMat.roughnessMap = set.rough;
+        this.brickMat.needsUpdate = true;
+      }),
+      loader.loadPBRSet('stucco', aniso, 2, 2).then((set) => {
+        if (!set || this.disposed) return;
+        this.loadedRealTextures.push(set.diff, set.nor, set.rough);
+        this.stuccoMat.normalMap = set.nor;
+        this.stuccoMat.normalScale.set(0.65, 0.65);
+        this.stuccoMat.roughnessMap = set.rough;
+        this.stuccoMat.needsUpdate = true;
+      }),
+    ];
+
+    // 2) Load & place 4 real CC BY 4.0 landmark buildings (weathered GTA IV city/harbor silhouettes)
+    const buildingKeys: BuildingKey[] = ['urban_building', 'industrial_building', 'gas_station', 'parking_garage'];
+    const buildingPlacements: Array<{ key: BuildingKey; x: number; z: number; rot: number; scale: number; colR: number }> = [
+      { key: 'gas_station', x: 185, z: 32, rot: Math.PI, scale: 1.0, colR: 4.5 },
+      { key: 'parking_garage', x: -58, z: -58, rot: 0, scale: 1.0, colR: 12 },
+      { key: 'industrial_building', x: 196, z: -56, rot: Math.PI / 2, scale: 1.0, colR: 11 },
+      { key: 'industrial_building', x: 168, z: -108, rot: 0, scale: 0.92, colR: 10 },
+      { key: 'urban_building', x: 56, z: -58, rot: Math.PI, scale: 1.05, colR: 8.5 },
+      { key: 'urban_building', x: -158, z: -76, rot: Math.PI / 2, scale: 1.0, colR: 8.5 },
+      { key: 'urban_building', x: -94, z: 42, rot: 0, scale: 0.95, colR: 8.2 },
+    ];
+
+    const buildingTask = Promise.all(buildingKeys.map((k) => loader.loadBuilding(k))).then(() => {
+      if (this.disposed) return;
+      for (const b of buildingPlacements) {
+        const tpl = loader.buildingTemplates.get(b.key);
+        if (!tpl) continue;
+        const clone = tpl.clone(true);
+        const y = getTerrainHeightAt(b.x, b.z);
+        clone.position.set(b.x, y, b.z);
+        clone.rotation.y = b.rot;
+        clone.scale.setScalar(b.scale);
+        this.realBuildingsGroup.add(clone);
+        this.colliders.push({ x: b.x, z: b.z, halfW: b.colR, halfD: b.colR, height: 14 });
       }
     });
+
+    // 3) Load & scatter 8 real Poly Haven CC0 1K street/marina/cliff props
+    const propKeys: PropKey[] = [
+      'street_lamp_01',
+      'fire_hydrant',
+      'concrete_road_barrier',
+      'metal_trash_can',
+      'painted_wooden_bench',
+      'boulder_01',
+      'wooden_crate_01',
+      'Barrel_01',
+    ];
+
+    const propTask = Promise.all(propKeys.map((k) => loader.loadProp(k))).then(() => {
+      if (this.disposed) return;
+      const place = (key: PropKey, x: number, z: number, rot = 0, sc = 1, yOverride?: number) => {
+        const tpl = loader.propTemplates.get(key);
+        if (!tpl) return;
+        const obj = tpl.clone(true);
+        const y = yOverride !== undefined ? yOverride : getTerrainHeightAt(x, z);
+        obj.position.set(x, y, z);
+        obj.rotation.y = rot;
+        obj.scale.setScalar(sc);
+        // Add warm glowing lantern bulb inside street_lamp_01 for nighttime GTA bloom!
+        if (key === 'street_lamp_01') {
+          const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), this.streetLampBulbMat);
+          bulb.position.set(0, 5.9, 0);
+          obj.add(bulb);
+        }
+        this.realPropsGroup.add(obj);
+      };
+
+      // Cast-iron coastal street lamps lining Marina promenade, Downtown boulevard & pier
+      for (let x = -110; x <= 110; x += 28) {
+        if (Math.abs(x) < 10) continue;
+        place('street_lamp_01', x, 108, 0, 1.0);
+        place('street_lamp_01', x, 86, Math.PI, 1.0);
+      }
+      for (const [lx, lz] of [
+        [-43, 124], [-33, 124], [-43, 144], [-33, 144],
+        [-112, -2], [-60, -2], [18, -2], [72, -2], [112, -2],
+        [-112, -112], [-18, -112], [68, -112],
+      ]) {
+        place('street_lamp_01', lx, lz, 0, 1.0);
+      }
+
+      // Coastal benches along Marina boardwalk, Ferry Pier & Hole in the Wall lookout
+      for (const [bx, bz, rot] of [
+        [-28, 109, Math.PI], [-6, 109, Math.PI], [24, 109, Math.PI], [52, 109, Math.PI],
+        [-42, 134, Math.PI / 2], [-34, 134, -Math.PI / 2],
+        [-18, 342, 0.3], [-48, 396, 1.1],
+      ]) {
+        place('painted_wooden_bench', bx, bz, rot, 1.0);
+      }
+
+      // Classic weathered fire hydrants along intersections & shops
+      for (const [hx, hz] of [
+        [-50, 76], [58, 74], [-168, -22], [174, 16], [-112, 86], [112, 86],
+        [-12, -18], [12, -18], [-112, -18], [112, -18],
+      ]) {
+        place('fire_hydrant', hx, hz, 0, 1.0);
+      }
+
+      // Metal street trash cans beside shops, Marina & Downtown corners
+      for (const [tx, tz] of [
+        [-53, 76], [62, 75], [-171, -24], [178, 22], [-32, 118],
+        [-22, 108], [18, 108], [-114, -4], [14, -4], [116, -4],
+      ]) {
+        place('metal_trash_can', tx, tz, Math.random() * 6, 1.0);
+      }
+
+      // Concrete Jersey barriers near Solaris Arch Bridge approaches & Harbor work zone
+      for (const [cx, cz, rot] of [
+        [-10.2, 115, Math.PI / 2], [10.2, 115, Math.PI / 2],
+        [-10.2, 250, Math.PI / 2], [10.2, 250, Math.PI / 2],
+        [170, 6, 0.1], [173.2, 6, 0.1], [176.4, 6, 0.1],
+        [162, -26, Math.PI / 2], [162, -29.2, Math.PI / 2],
+      ]) {
+        place('concrete_road_barrier', cx, cz, rot, 1.0);
+      }
+
+      // Marina pier & Harbor Docks cargo crates + industrial barrels
+      for (const [wx, wz, rot, sc] of [
+        [-42, 128, 0.2, 1.0], [-42, 129.3, 0.45, 0.85], [-34, 140, -0.3, 1.0],
+        [182, -12, 0.15, 1.1], [184, -12, 0.5, 0.95], [183, -10.8, 0.2, 0.88],
+        [-14, 340, 0.4, 0.95],
+      ]) {
+        const onPier = Math.abs(wx + 38) < 6 && wz > 116 && wz < 156;
+        place('wooden_crate_01', wx, wz, rot, sc, onPier ? 1.9 : undefined);
+      }
+      for (const [px, pz] of [
+        [-41.5, 130.6], [-34.5, 142], [179, -12], [180.1, -11.4], [179.4, -10.6],
+        [192, 16], [193.2, 16.4], [-12.5, 341.2],
+      ]) {
+        const onPier = Math.abs(px + 38) < 6 && pz > 116 && pz < 156;
+        place('Barrel_01', px, pz, 0, 1.0, onPier ? 1.9 : undefined);
+      }
+
+      // Photorealistic scanned boulders framing Hole in the Wall beach, arch & Amber Cove
+      for (const [rx, rz, rot, sc] of [
+        [-98, 378, 0.4, 1.8], [-118, 396, 1.2, 2.3], [-128, 412, 2.5, 2.0],
+        [-72, 414, 0.9, 1.6], [42, 404, 1.8, 1.5], [76, 362, 0.2, 1.7],
+        [168, 112, 2.1, 1.4], [218, 92, 0.7, 1.9], [-186, 108, 1.5, 1.5],
+      ]) {
+        place('boulder_01', rx, rz, rot, sc);
+      }
+    });
+
+    await Promise.allSettled([...pbrTasks, buildingTask, propTask]);
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    const disposedGeos = new Set<THREE.BufferGeometry>();
+    this.worldGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
+        if (!disposedGeos.has(obj.geometry)) {
+          disposedGeos.add(obj.geometry);
+          obj.geometry.dispose();
+        }
+      }
+    });
+    if (this.treeTemplates) {
+      for (const tpl of this.treeTemplates.values()) {
+        if (!disposedGeos.has(tpl.trunkGeo)) tpl.trunkGeo.dispose();
+        if (!disposedGeos.has(tpl.leafGeo)) tpl.leafGeo.dispose();
+      }
+    }
+    for (const t of this.loadedRealTextures) t.dispose();
+    this.loadedRealTextures.length = 0;
     this.asphaltMat.dispose();
     this.dirtMat.dispose();
     this.glassFacadeMat.dispose();
@@ -848,5 +1172,9 @@ export class WorldStreamingManager {
     this.terrainMat.dispose();
     this.impostorMat.dispose();
     this.woodMat.dispose();
+    this.palmTrunkMat.dispose();
+    this.palmLeafMat.dispose();
+    this.cypressTrunkMat.dispose();
+    this.cypressLeafMat.dispose();
   }
 }

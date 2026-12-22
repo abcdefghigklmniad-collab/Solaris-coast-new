@@ -253,12 +253,15 @@ export function PauseSettingsModal({ engine, hud, mode, onResume, onMainMenu }: 
 
           {tab === 'about' && (
             <div className="flex flex-col gap-2.5 text-xs text-[#c7d1dc] leading-relaxed">
-              <p className="text-[#f3eee4] font-semibold">Solaris Coast — Original Build</p>
+              <p className="text-[#f3eee4] font-semibold">Solaris Coast — Ray Games</p>
               <p>
-                All 3D geometry (terrain, Solaris Arch Bridge, Hole in the Wall sea arch, vehicles, Sam & Harper, NPCs), PBR canvas textures, GLSL ocean/sky shaders, and spatial Web Audio are 100% procedurally generated in-code with zero external asset links or copyrighted material.
+                Locally bundled 3D assets (offline-safe in web &amp; mobile builds): 9 CC BY 4.0 vehicles (Aston Martin DB11, BMW X7, Jeep Wrangler, Toyota Hilux, Audi A3, Dodge Charger Police, Honda Civic EG6, Citroën H Van, Mustang Shelby GT500), 4 weathered CC BY 4.0 city buildings &amp; structures (Urban Building, Old Industrial Building, Gas Station Props, Parking Garage), 8 scanned Poly Haven CC0 street &amp; coastal props (street lamps, fire hydrants, Jersey barriers, benches, trash cans, crates, barrels, boulders), 8 photographic Poly Haven CC0 1K PBR texture sets, rigged Mixamo Sam/Harper &amp; street pedestrians, fan/canary palms &amp; cypress trees (MIT), and soaring coastal gulls (MIT). See <code>ASSET_CREDITS.md</code> for full author attributions.
               </p>
               <p>
-                Mobile Packaging: This repository includes Capacitor configuration (`capacitor.config.json`) and a GitHub Actions workflow (`.github/workflows/build-mobile.yml`) to compile Android `.apk` and iOS `.ipa` artifacts and publish Release `v1`.
+                Ocean GLSL shader, dynamic sky &amp; weather, Solaris Arch Bridge, Hole in the Wall sea arch, selective bloom post-processing (High/Balanced), and spatial Web Audio run natively in Three.js.
+              </p>
+              <p>
+                Mobile Packaging: Includes Capacitor configuration (<code>capacitor.config.json</code>) and a GitHub Actions workflow (<code>.github/workflows/build-mobile.yml</code>) to compile Android <code>.apk</code> and iOS <code>.ipa</code> artifacts into Release <code>v1</code>.
               </p>
             </div>
           )}

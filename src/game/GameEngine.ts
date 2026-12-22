@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   GamePhase,
   GameSettings,
@@ -26,6 +30,8 @@ import { NPCManager } from './NPCManager';
 import { PoliceManager } from './PoliceManager';
 import { MissionManager } from './MissionManager';
 import { PhoneManager } from './PhoneManager';
+import { AssetLoader } from './AssetLoader';
+import { clone as skeletonClone } from 'three/addons/utils/SkeletonUtils.js';
 import {
   DISTRICT_LABELS,
   ISLAND_CENTER,
@@ -54,6 +60,8 @@ export interface InputControls {
 export class GameEngine {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private textures: ProceduralTextureSet;
@@ -71,6 +79,19 @@ export class GameEngine {
   public readonly police: PoliceManager;
   public readonly missions: MissionManager;
   public readonly phone: PhoneManager;
+  public readonly assets: AssetLoader;
+
+  // Animated soaring coastal gulls
+  private gulls: Array<{
+    root: THREE.Group;
+    mixer: THREE.AnimationMixer;
+    centerX: number;
+    centerZ: number;
+    radius: number;
+    altitude: number;
+    speed: number;
+    angle: number;
+  }> = [];
 
   // Mission objective beacon in 3D space
   private missionBeacon: THREE.Group;
@@ -219,6 +240,26 @@ export class GameEngine {
     this.npcs = new NPCManager(this.textures.contactShadow);
     this.scene.add(this.npcs.group);
 
+    // Non-blocking local GLB hydration (vehicles, protagonists, pedestrians, trees, buildings, props, PBR textures & gulls)
+    this.assets = new AssetLoader();
+    void this.vehicles.hydrateGLBModels(this.assets);
+    void this.characters.hydrateGLBModels(this.assets);
+    void this.npcs.hydrateGLBPedestrians(this.assets);
+    void this.world.hydrateGLBTrees(this.assets);
+    void this.world.hydrateRealPBRAndAssets(this.assets, this.renderer);
+    void this.spawnCoastalGulls();
+
+    // Selective cinematic bloom on hardware GPUs (sun glints, streetlights, headlights, police lightbar)
+    if (!isSoftwareGl) {
+      const rw = container.clientWidth || window.innerWidth;
+      const rh = Math.max(1, container.clientHeight || window.innerHeight);
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(rw, rh), 0.24, 0.36, 0.92);
+      this.composer.addPass(this.bloomPass);
+      this.composer.addPass(new OutputPass());
+    }
+
     // Objective & Waypoint 3D beacons
     this.missionBeacon = this.createBeacon(0xf59e0b);
     this.waypointBeacon = this.createBeacon(0x38bdf8);
@@ -249,6 +290,48 @@ export class GameEngine {
     this.bindEvents();
     this.lastNow = performance.now();
     this.tick();
+  }
+
+  private async spawnCoastalGulls(): Promise<void> {
+    const gullAsset = await this.assets.loadGull();
+    if (this.disposed || !gullAsset) return;
+    const clip = gullAsset.clips[0];
+    const orbits = [
+      { cx: -28, cz: 132, radius: 42, alt: 24, speed: 0.24, angle: 0.2 },
+      { cx: -12, cz: 146, radius: 36, alt: 29, speed: -0.21, angle: 2.1 },
+      { cx: 8, cz: 205, radius: 52, alt: 34, speed: 0.19, angle: 1.0 },
+      { cx: -88, cz: 356, radius: 48, alt: 30, speed: 0.22, angle: 4.0 },
+      { cx: -96, cz: 364, radius: 34, alt: 37, speed: -0.25, angle: 5.2 },
+      { cx: 64, cz: 138, radius: 45, alt: 27, speed: 0.20, angle: 3.1 },
+    ];
+    for (const o of orbits) {
+      const bird = skeletonClone(gullAsset.scene) as THREE.Group;
+      bird.scale.setScalar(0.032);
+      bird.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.castShadow = false;
+          obj.receiveShadow = false;
+        }
+      });
+      const mixer = new THREE.AnimationMixer(bird);
+      if (clip) {
+        const action = mixer.clipAction(clip);
+        action.time = Math.random() * clip.duration;
+        action.play();
+      }
+      bird.position.set(o.cx + Math.cos(o.angle) * o.radius, o.alt, o.cz + Math.sin(o.angle) * o.radius);
+      this.scene.add(bird);
+      this.gulls.push({
+        root: bird,
+        mixer,
+        centerX: o.cx,
+        centerZ: o.cz,
+        radius: o.radius,
+        altitude: o.alt,
+        speed: o.speed,
+        angle: o.angle,
+      });
+    }
   }
 
   private createBeacon(colorHex: number): THREE.Group {
@@ -290,6 +373,8 @@ export class GameEngine {
     this.camera.updateProjectionMatrix();
     this.applyPixelRatio();
     this.renderer.setSize(w, h);
+    this.composer?.setSize(w, h);
+    this.bloomPass?.resolution.set(w, h);
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
@@ -987,6 +1072,20 @@ export class GameEngine {
         : null;
     this.vehicles.syncVisuals(dt, lightSnap.isNight, brakingId, this.elapsed, this.police.wantedLevel);
 
+    // Update soaring coastal gulls
+    for (let i = 0; i < this.gulls.length; i++) {
+      const g = this.gulls[i];
+      g.angle += g.speed * dt;
+      const nx = g.centerX + Math.cos(g.angle) * g.radius;
+      const nz = g.centerZ + Math.sin(g.angle) * g.radius;
+      const dx = -Math.sin(g.angle) * g.radius * g.speed;
+      const dz = Math.cos(g.angle) * g.radius * g.speed;
+      g.root.position.set(nx, g.altitude + Math.sin(this.elapsed * 0.7 + i * 1.4) * 1.6, nz);
+      g.root.rotation.y = Math.atan2(dx, dz);
+      g.root.rotation.z = g.speed > 0 ? -0.18 : 0.18;
+      g.mixer.update(dt);
+    }
+
     // Objective & waypoint 3D markers
     const curStep = this.missions.getCurrentStep();
     if (curStep) {
@@ -1002,7 +1101,15 @@ export class GameEngine {
       this.waypointBeacon.visible = false;
     }
 
-    this.renderer.render(this.scene, this.camera);
+    const useBloom =
+      this.composer !== null &&
+      this.saveState.settings.quality !== 'performance' &&
+      !this.perf.isSoftwareGl;
+    if (useBloom && this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
 
     // Throttled HUD snapshot push (~12 Hz) so React never slows the 3D render loop
     this.hudEmitAccum += rawDt;
@@ -1134,6 +1241,12 @@ export class GameEngine {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);
+    for (const g of this.gulls) {
+      g.mixer.stopAllAction();
+      this.scene.remove(g.root);
+    }
+    this.gulls.length = 0;
+    this.composer?.dispose();
     this.audio.dispose();
     this.water.dispose();
     this.lighting.dispose();
